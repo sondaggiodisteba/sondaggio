@@ -45,6 +45,27 @@ export default function StudenteLayout() {
             <a href={`${import.meta.env.BASE_URL}privacy.html`} className="underline">
               Informativa sulla privacy
             </a>
+            {/* Si apre in un'altra scheda: chi sta compilando non perde la pagina */}
+            <p className="mt-4">
+              <a
+                href="https://xtomeku.github.io/quickcheck/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-white py-2 pr-4 pl-2 text-left leading-snug hover:border-slate-300 hover:text-grafite"
+              >
+                <img
+                  src={`${import.meta.env.BASE_URL}quickcheck.png`}
+                  alt=""
+                  className="size-8 flex-none rounded-lg"
+                />
+                <span>
+                  <span className="block">
+                    In collaborazione con <strong className="text-[13px] font-extrabold text-grafite">QuickCheck</strong>
+                  </span>
+                  <span className="block text-[11px]">L’app per gli studenti dell’UniSalento</span>
+                </span>
+              </a>
+            </p>
           </footer>
         </div>
       </BozzaProvider>
