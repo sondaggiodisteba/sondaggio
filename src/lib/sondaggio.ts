@@ -125,7 +125,14 @@ export function contaMancantiExtra(domande: DomandaCompleta[], extra: Record<str
 }
 
 // Risposte Extra nel formato atteso dal database (solo quelle date)
-type VoceExtra = { domanda_id: string; valore_numero?: number; opzione_id?: string; testo?: string }
+type VoceExtra = {
+  domanda_id: string
+  valore_numero?: number
+  opzione_id?: string
+  // Scelta multipla: tutte insieme in una voce sola, perché le risposte Extra non sono collegate fra loro
+  opzioni_ids?: string[]
+  testo?: string
+}
 
 export function preparaExtra(domande: DomandaCompleta[], extra: Record<string, Valore>) {
   return domandeExtra(domande).flatMap((d): VoceExtra[] => {
@@ -133,6 +140,10 @@ export function preparaExtra(domande: DomandaCompleta[], extra: Record<string, V
     if (!haRisposta(valore) || !visibile(d, extra)) return []
     if (d.tipo_risposta === 'scala') return [{ domanda_id: d.id, valore_numero: Number(valore) }]
     if (d.tipo_risposta === 'testo') return [{ domanda_id: d.id, testo: String(valore).trim() }]
+    if (d.tipo_risposta === 'scelta_multipla') {
+      const scelte = opzioniScelte(valore)
+      return scelte.length > 0 ? [{ domanda_id: d.id, opzioni_ids: scelte }] : []
+    }
     return [{ domanda_id: d.id, opzione_id: String(valore) }]
   })
 }

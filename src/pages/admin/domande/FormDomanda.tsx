@@ -244,10 +244,6 @@ export default function FormDomanda({ domanda, onAnnulla, onSalvato }: Props) {
       setErrore('Nella scala il valore minimo deve essere inferiore al massimo.')
       return
     }
-    if (tipo === 'scelta_multipla' && categoria === 'extra') {
-      setErrore('Le domande Extra non possono essere a scelta multipla: scegli un’altra categoria o la scelta singola.')
-      return
-    }
     if (!bloccata && sceltaDiOpzioni && testiOpzioni.length > opzMax) {
       setErrore(`Una domanda a scelta può avere al massimo ${opzMax} opzioni.`)
       return
@@ -449,7 +445,6 @@ export default function FormDomanda({ domanda, onAnnulla, onSalvato }: Props) {
                 valore === domanda?.tipo_risposta ||
                 (domanda?.tipo_risposta === 'scelta_singola' && valore === 'scelta_multipla'),
             )
-            .filter(([valore]) => valore !== 'scelta_multipla' || categoria !== 'extra')
             .map(([valore, nome]) => (
             <option key={valore} value={valore}>
               {nome}

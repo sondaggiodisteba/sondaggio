@@ -598,6 +598,7 @@ export type Database = {
           id: string
           nascosta: boolean
           opzione_id: string | null
+          opzioni_ids: string[] | null
           testo: string | null
           valore_numero: number | null
         }
@@ -610,6 +611,7 @@ export type Database = {
           id?: string
           nascosta?: boolean
           opzione_id?: string | null
+          opzioni_ids?: string[] | null
           testo?: string | null
           valore_numero?: number | null
         }
@@ -622,6 +624,7 @@ export type Database = {
           id?: string
           nascosta?: boolean
           opzione_id?: string | null
+          opzioni_ids?: string[] | null
           testo?: string | null
           valore_numero?: number | null
         }
