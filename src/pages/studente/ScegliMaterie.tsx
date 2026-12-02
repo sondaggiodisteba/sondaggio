@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import PulsanteGoogle from '../../components/PulsanteGoogle'
-import { BarraAzioni, IconaSpunta } from '../../components/studente'
+import { BarraAzioni, IconaAttenzione, IconaSpunta } from '../../components/studente'
 import { Avviso, Pulsante } from '../../components/ui'
 import { useBozza } from '../../lib/bozza'
 import { chiamaServer } from '../../lib/server'
@@ -144,9 +144,13 @@ function Contenuto({ corsoId, anno }: { corsoId: string; anno: number | 'fuori_c
     <div className="space-y-8">
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight">A quali materie vuoi rispondere?</h1>
-        <p className="mt-1 text-slate-600">
-          Scegli quelle che hai seguito e di cui vuoi parlare: non devi rispondere a tutte.
+        <p className="mt-3 flex gap-2.5 rounded-xl border border-udu-giallo bg-giallo-velo p-3.5 text-[15px] font-medium text-grafite">
+          <IconaAttenzione className="mt-0.5 size-5 flex-none text-[#8a6500]" />
+          <span className="min-w-0">
+            Seleziona <strong className="font-extrabold">solo le materie che hai già frequentato</strong>.
+          </span>
         </p>
+        <p className="mt-2 text-slate-600">Non devi rispondere a tutte.</p>
         {bozza.corsoBloccato && corso.righe[0] && (
           <p className="mt-3 rounded-xl bg-udu-velo px-3.5 py-3 text-sm text-slate-700">
             <span className="font-semibold">
