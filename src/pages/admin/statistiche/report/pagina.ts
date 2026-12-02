@@ -46,6 +46,13 @@ h1 { font-size: 20px; line-height: 1.25; }
 .legenda-nome { text-align: left; }
 .legenda-numero { color: #64748b; }
 .quadratino { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.torta { display: flex; align-items: center; gap: 16px; }
+.torta svg { flex: none; }
+.torta .legenda { min-width: 0; }
+.torta .legenda-nome { overflow-wrap: anywhere; }
+.domanda .torta .legenda { max-width: 120mm; }
+.colonne .torta { gap: 10px; }
+.colonne .torta svg { width: 92px; height: 92px; }
 .pista { display: block; height: 7px; border-radius: 99px; background: #eef1f5; overflow: hidden; }
 .piena { display: block; height: 100%; border-radius: 99px; background: #247a9a; }
 .barre li { display: grid; grid-template-columns: minmax(0, 15fr) minmax(0, 20fr) 66px; align-items: center; gap: 9px; padding: 2.5px 0; break-inside: avoid; }

@@ -55,10 +55,16 @@ export function classificaMaterie({
     righePerMateria.set(r.materia_id, [...(righePerMateria.get(r.materia_id) ?? []), r])
   }
 
+  const corsiEliminati = new Set(corsi.filter((c) => c.eliminato_il).map((c) => c.id))
+
   // Una materia può stare in più corsi: una riga sola, perché le medie sono per materia
   const elenco: VoceClassifica[] = materie.flatMap((m) => {
-    const suoi = legami.filter((mc) => mc.materia_id === m.id)
+    // Corsi e materie eliminati compaiono solo nelle edizioni in cui hanno dati
+    const suoi = legami.filter(
+      (mc) => mc.materia_id === m.id && (!corsiEliminati.has(mc.corso_id) || conteggi.has(`${mc.materia_id}|${mc.corso_id}`)),
+    )
     if (suoi.length === 0) return []
+    if (m.eliminato_il && !suoi.some((mc) => conteggi.has(`${mc.materia_id}|${mc.corso_id}`))) return []
     return [
       {
         id: m.id,
@@ -109,6 +115,7 @@ export function classificaDocenti({
     const suoi = insegnamenti.filter((i) => i.docente_id === d.id && materiePossibili.has(i.materia_id))
     if (suoi.length === 0) return []
     const righeDoc = righePerDocente.get(d.id) ?? []
+    if (d.eliminato_il && righeDoc.length === 0) return []
     return [
       {
         id: d.id,

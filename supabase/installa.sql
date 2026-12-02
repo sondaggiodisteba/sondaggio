@@ -3129,4 +3129,589 @@ language sql stable set search_path to '' as $$
   group by p.domanda_id, p.n, p.somma
 $$;
 
+-- ===== 032_condizione_su_voto.sql =====
+-- Domande che compaiono dopo certi voti: oltre che da una scelta, una domanda può dipendere da una
+-- domanda a scala (per esempio «Cosa non va?» solo a chi ha dato 1 o 2).
+-- Da eseguire UNA volta nell'SQL Editor di Supabase, PRIMA di pubblicare il sito. Dati e domande restano.
+
+-- 1. I voti che fanno comparire la domanda
+alter table public.domande add column mostra_se_valori smallint[] not null default '{}';
+alter table public.domande drop constraint mostra_se_coerente;
+alter table public.domande add constraint mostra_se_coerente check (
+  case when mostra_se_domanda_id is null
+    then cardinality(mostra_se_opzioni) = 0 and cardinality(mostra_se_valori) = 0
+    else (cardinality(mostra_se_opzioni) = 0) <> (cardinality(mostra_se_valori) = 0)
+  end);
+
+-- 2. Controlli sulle domande
+CREATE OR REPLACE FUNCTION private.proteggi_domande()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare n int; mn int; mx int; g public.domande%rowtype; cambia_tipo boolean;
+begin
+  if tg_op = 'UPDATE' then
+    -- Cambiare tipo e ammesso solo da scelta singola a scelta multipla
+    cambia_tipo := new.tipo_risposta is distinct from old.tipo_risposta
+      and not (old.tipo_risposta = 'scelta_singola' and new.tipo_risposta = 'scelta_multipla');
+    if (exists (select 1 from public.risposte where domanda_id = old.id)
+        or exists (select 1 from public.risposte_extra where domanda_id = old.id))
+       and (new.categoria is distinct from old.categoria
+         or cambia_tipo
+         or new.testo is distinct from old.testo
+         or new.scala_min is distinct from old.scala_min
+         or new.scala_max is distinct from old.scala_max
+         or new.ambito_docente is distinct from old.ambito_docente
+         or new.mostra_se_domanda_id is distinct from old.mostra_se_domanda_id
+         or new.mostra_se_opzioni is distinct from old.mostra_se_opzioni
+         or new.mostra_se_valori is distinct from old.mostra_se_valori) then
+      raise exception 'Domanda con risposte gia raccolte: disattivala e creane una nuova';
+    end if;
+    -- Una domanda da cui ne dipendono altre attive non si disattiva e non cambia natura
+    if exists (select 1 from public.domande c where c.mostra_se_domanda_id = old.id and c.attiva)
+       and (not new.attiva
+         or new.categoria is distinct from old.categoria
+         or cambia_tipo) then
+      raise exception 'Altre domande attive dipendono da questa: disattivale prima';
+    end if;
+  end if;
+
+  if new.mostra_se_domanda_id is not null then
+    if new.categoria not in ('generica','generica_docente','extra') then
+      raise exception 'La condizione e ammessa solo nelle domande generiche, generiche sui docenti ed Extra';
+    end if;
+    select * into g from public.domande where id = new.mostra_se_domanda_id;
+    if not found or g.id = new.id then raise exception 'Domanda da cui dipende non valida'; end if;
+    if g.categoria <> new.categoria then
+      raise exception 'La domanda da cui dipende deve avere la stessa categoria';
+    end if;
+    if g.tipo_risposta not in ('scelta_singola', 'scelta_multipla', 'scala') then
+      raise exception 'La domanda da cui dipende deve essere a scelta o con un voto';
+    end if;
+    -- Da un voto dipende con dei voti, da una scelta con delle opzioni
+    if (g.tipo_risposta = 'scala') <> (cardinality(new.mostra_se_valori) > 0) then
+      raise exception 'La condizione non corrisponde al tipo della domanda da cui dipende: riscegli le risposte';
+    end if;
+    if g.mostra_se_domanda_id is not null then
+      raise exception 'La domanda da cui dipende non puo dipendere a sua volta da un''altra';
+    end if;
+    if new.attiva then
+      if not g.attiva then
+        raise exception 'Attiva prima la domanda da cui dipende';
+      end if;
+      if exists (select 1 from unnest(new.mostra_se_opzioni) o
+                 where not exists (select 1 from public.opzioni_risposta r
+                                   where r.id = o and r.domanda_id = g.id)) then
+        raise exception 'La condizione usa opzioni che la domanda non ha piu: riscegli le opzioni';
+      end if;
+      if exists (select 1 from unnest(new.mostra_se_valori) v where v < g.scala_min or v > g.scala_max) then
+        raise exception 'La condizione usa voti fuori dalla scala: riscegli i voti';
+      end if;
+    end if;
+  end if;
+
+  if new.attiva then
+    if new.tipo_risposta in ('scelta_singola', 'scelta_multipla') then
+      select count(*) into n from public.opzioni_risposta where domanda_id = new.id;
+      mn := private.get_setting_int('opzioni_min', 3);
+      mx := private.get_setting_int('opzioni_max', 5);
+      if n < mn or n > mx then
+        raise exception 'Una domanda a scelta attiva deve avere da % a % opzioni (ora %)', mn, mx, n;
+      end if;
+    end if;
+    if new.categoria in ('specifica_materia','specifica_docente')
+       and not exists (select 1 from public.collegamenti_domanda where domanda_id = new.id) then
+      raise exception 'Una domanda specifica attiva deve avere almeno un collegamento';
+    end if;
+  end if;
+  return new;
+end $function$;
+
+-- 3. Invio delle materie: una condizione vale anche sui voti
+CREATE OR REPLACE FUNCTION public.invia_compilazioni(p_edizione uuid, p_fuori_corso boolean, p_materie jsonb, p_anno smallint DEFAULT NULL::smallint)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  m jsonb;
+  v_mc uuid;
+  v_materia uuid;
+  v_comp uuid;
+  v_saltati uuid[];
+  v_mancanti int;
+begin
+  if p_materie is null or jsonb_typeof(p_materie) <> 'array' or jsonb_array_length(p_materie) = 0 then
+    raise exception 'Nessuna materia da inviare';
+  end if;
+  if (select count(distinct e->>'materia_corso_id') from jsonb_array_elements(p_materie) e)
+     <> jsonb_array_length(p_materie) then
+    raise exception 'Una materia compare piu volte';
+  end if;
+  if not p_fuori_corso and p_anno is null then
+    raise exception 'Indica il tuo anno oppure fuori corso';
+  end if;
+
+  for m in select * from jsonb_array_elements(p_materie) loop
+    v_mc := (m->>'materia_corso_id')::uuid;
+    select mc.materia_id into v_materia from public.materie_corso mc where mc.id = v_mc;
+    if v_materia is null then raise exception 'Materia non valida'; end if;
+
+    if exists (select 1 from jsonb_to_recordset(coalesce(m->'risposte', '[]'::jsonb)) as r(testo text)
+               where length(btrim(coalesce(r.testo, ''))) > 1000) then
+      raise exception 'Una risposta scritta supera i 1000 caratteri';
+    end if;
+
+    insert into public.compilazioni(edizione_id, materia_corso_id, anno_studente, fuori_corso)
+      values (p_edizione, v_mc, case when p_fuori_corso then null else p_anno end, p_fuori_corso)
+      returning id into v_comp;
+
+    insert into public.blocchi_saltati(compilazione_id, insegnamento_id)
+      select v_comp, t.val::uuid
+      from jsonb_array_elements_text(coalesce(m->'blocchi_saltati', '[]'::jsonb)) as t(val);
+
+    insert into public.risposte(compilazione_id, domanda_id, insegnamento_id, valore_numero, opzione_id, testo)
+      select v_comp, r.domanda_id, r.insegnamento_id, r.valore_numero, r.opzione_id, nullif(btrim(r.testo), '')
+      from jsonb_to_recordset(coalesce(m->'risposte', '[]'::jsonb))
+        as r(domanda_id uuid, insegnamento_id uuid, valore_numero smallint, opzione_id uuid, testo text)
+      where r.valore_numero is not null or r.opzione_id is not null or btrim(coalesce(r.testo, '')) <> '';
+
+    -- Un testo solo nelle domande a risposta scritta, e solo testo in quelle
+    if exists (
+      select 1 from public.risposte r
+      join public.domande d on d.id = r.domanda_id
+      where r.compilazione_id = v_comp and ((r.testo is not null) <> (d.tipo_risposta = 'testo'))
+    ) then
+      raise exception 'Una risposta non corrisponde al tipo della domanda';
+    end if;
+
+    -- Piu risposte alla stessa domanda solo se e a scelta multipla
+    if exists (
+      select 1 from public.risposte r
+      join public.domande d on d.id = r.domanda_id
+      where r.compilazione_id = v_comp
+      group by r.domanda_id, r.insegnamento_id, d.tipo_risposta
+      having count(*) > 1 and d.tipo_risposta <> 'scelta_multipla'
+    ) then
+      raise exception 'Una domanda ammette una sola risposta';
+    end if;
+
+    -- Nessuna risposta a una domanda che, secondo le risposte precedenti, non andava mostrata
+    if exists (
+      select 1 from public.risposte r
+      join public.domande d on d.id = r.domanda_id
+      where r.compilazione_id = v_comp and d.mostra_se_domanda_id is not null
+        and not exists (
+          select 1 from public.risposte p
+          where p.compilazione_id = v_comp and p.domanda_id = d.mostra_se_domanda_id
+            and p.insegnamento_id is not distinct from r.insegnamento_id
+            and (p.opzione_id = any(d.mostra_se_opzioni) or p.valore_numero = any(d.mostra_se_valori)))
+    ) then
+      raise exception 'Una risposta non e prevista in base alle risposte precedenti';
+    end if;
+
+    select coalesce(array_agg(t.val::uuid), '{}')
+      into v_saltati
+      from jsonb_array_elements_text(coalesce(m->'blocchi_saltati', '[]'::jsonb)) as t(val);
+
+    -- Domande obbligatorie applicabili alla materia che non hanno risposta
+    select count(*) into v_mancanti
+    from (
+      select d.id as domanda_id, null::uuid as insegnamento_id
+      from public.domande d
+      where d.attiva and d.obbligatoria
+        and (d.categoria = 'generica'
+          or (d.categoria = 'specifica_materia' and exists (
+                select 1 from public.collegamenti_domanda c
+                where c.domanda_id = d.id and c.materia_id = v_materia)))
+        and (d.mostra_se_domanda_id is null or exists (
+              select 1 from public.risposte p
+              where p.compilazione_id = v_comp and p.domanda_id = d.mostra_se_domanda_id
+                and p.insegnamento_id is null and (p.opzione_id = any(d.mostra_se_opzioni) or p.valore_numero = any(d.mostra_se_valori))))
+      union all
+      select d.id, i.id
+      from public.domande d
+      join public.insegnamenti i on i.materia_id = v_materia
+      join public.docenti dc on dc.id = i.docente_id and dc.attivo
+      where d.attiva and d.obbligatoria
+        and not (i.id = any(v_saltati))
+        and (d.categoria = 'generica_docente'
+          or (d.categoria = 'specifica_docente' and (
+                (d.ambito_docente = 'docente' and exists (
+                   select 1 from public.collegamenti_domanda c
+                   where c.domanda_id = d.id and c.docente_id = i.docente_id))
+             or (d.ambito_docente = 'insegnamento' and exists (
+                   select 1 from public.collegamenti_domanda c
+                   where c.domanda_id = d.id and c.insegnamento_id = i.id)))))
+        and (d.mostra_se_domanda_id is null or exists (
+              select 1 from public.risposte p
+              where p.compilazione_id = v_comp and p.domanda_id = d.mostra_se_domanda_id
+                and p.insegnamento_id = i.id and (p.opzione_id = any(d.mostra_se_opzioni) or p.valore_numero = any(d.mostra_se_valori))))
+    ) richieste
+    where not exists (
+      select 1 from public.risposte r
+      where r.compilazione_id = v_comp
+        and r.domanda_id = richieste.domanda_id
+        and r.insegnamento_id is not distinct from richieste.insegnamento_id
+    );
+    if v_mancanti > 0 then
+      raise exception 'Mancano % risposte obbligatorie', v_mancanti;
+    end if;
+  end loop;
+end
+$function$;
+
+-- 4. Condizioni delle domande Extra
+create or replace function private.condizione_extra_ok(p_dom uuid, p_op uuid[], p_val smallint[], p_extra jsonb)
+returns boolean language sql stable set search_path to '' as $$
+  select p_dom is null or exists (
+    select 1 from jsonb_to_recordset(p_extra)
+      as r(domanda_id uuid, valore_numero smallint, opzione_id uuid, opzioni_ids uuid[])
+    where r.domanda_id = p_dom
+      and (r.opzione_id = any(p_op) or r.opzioni_ids && p_op or r.valore_numero = any(p_val)));
+$$;
+
+CREATE OR REPLACE FUNCTION public.invia_compilazioni_verificate(p_hash text, p_edizione uuid, p_fuori_corso boolean, p_materie jsonb, p_anno smallint DEFAULT NULL::smallint, p_extra jsonb DEFAULT NULL::jsonb)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  m jsonb;
+  v_extra jsonb := coalesce(p_extra, '[]'::jsonb);
+  v_fatto boolean;
+  v_manc int;
+  v_corso uuid;
+  v_anno smallint := case when p_fuori_corso then null else p_anno end;
+  v_scelta public.scelte_studenti%rowtype;
+begin
+  if p_hash is null or length(p_hash) < 32 then
+    raise exception 'Verifica dello studente mancante';
+  end if;
+  if p_materie is null or jsonb_typeof(p_materie) <> 'array' or jsonb_array_length(p_materie) = 0 then
+    raise exception 'Nessuna materia da inviare';
+  end if;
+  if jsonb_typeof(v_extra) <> 'array' then
+    raise exception 'Risposte extra non valide';
+  end if;
+  if (select count(distinct e->>'materia_corso_id') from jsonb_array_elements(p_materie) e)
+     <> jsonb_array_length(p_materie) then
+    raise exception 'Una materia compare piu volte';
+  end if;
+
+  -- Tutte le materie di un invio appartengono allo stesso corso
+  select min(mc.corso_id::text)::uuid into v_corso
+    from jsonb_array_elements(p_materie) e
+    join public.materie_corso mc on mc.id = (e->>'materia_corso_id')::uuid;
+  if v_corso is null or (select count(distinct mc.corso_id)
+                         from jsonb_array_elements(p_materie) e
+                         join public.materie_corso mc on mc.id = (e->>'materia_corso_id')::uuid) <> 1 then
+    raise exception 'Le materie inviate devono essere di un solo corso';
+  end if;
+
+  -- Corso e anno: al primo invio si registrano, poi devono restare quelli
+  select * into v_scelta from public.scelte_studenti
+    where edizione_id = p_edizione and studente_hash = p_hash;
+  if found then
+    if v_scelta.corso_id <> v_corso or v_scelta.fuori_corso <> p_fuori_corso
+       or v_scelta.anno_studente is distinct from v_anno then
+      raise exception 'In questa edizione hai gia inviato risposte con un altro corso o un altro anno: non si possono cambiare.';
+    end if;
+  else
+    insert into public.scelte_studenti(edizione_id, studente_hash, corso_id, anno_studente, fuori_corso)
+      values (p_edizione, p_hash, v_corso, v_anno, p_fuori_corso);
+  end if;
+
+  for m in select * from jsonb_array_elements(p_materie) loop
+    begin
+      insert into public.partecipazioni(edizione_id, materia_corso_id, studente_hash)
+        values (p_edizione, (m->>'materia_corso_id')::uuid, p_hash);
+    exception when unique_violation then
+      raise exception 'Hai gia compilato una delle materie scelte. Torna indietro e togli quelle gia inviate.';
+    end;
+  end loop;
+
+  perform public.invia_compilazioni(p_edizione, p_fuori_corso, p_materie, p_anno);
+
+  v_fatto := exists (select 1 from public.partecipazioni_extra
+                     where edizione_id = p_edizione and studente_hash = p_hash);
+  if v_fatto then
+    if jsonb_array_length(v_extra) > 0 then
+      raise exception 'Hai gia risposto alle domande extra.';
+    end if;
+  elsif jsonb_array_length(v_extra) > 0
+     or exists (select 1 from public.domande where attiva and categoria = 'extra' and obbligatoria) then
+    if (select count(distinct e->>'domanda_id') from jsonb_array_elements(v_extra) e)
+       <> jsonb_array_length(v_extra) then
+      raise exception 'Una domanda extra compare piu volte';
+    end if;
+    if exists (select 1 from jsonb_to_recordset(v_extra)
+                 as r(domanda_id uuid, valore_numero smallint, opzione_id uuid, opzioni_ids uuid[], testo text)
+               where length(btrim(coalesce(r.testo, ''))) > 1000) then
+      raise exception 'Una risposta scritta supera i 1000 caratteri';
+    end if;
+
+    -- Nessuna risposta a una domanda Extra che le risposte precedenti non prevedevano
+    if exists (select 1 from jsonb_to_recordset(v_extra)
+                 as r(domanda_id uuid, valore_numero smallint, opzione_id uuid, opzioni_ids uuid[], testo text)
+               join public.domande d on d.id = r.domanda_id
+               where not private.condizione_extra_ok(d.mostra_se_domanda_id, d.mostra_se_opzioni, d.mostra_se_valori, v_extra)) then
+      raise exception 'Una risposta extra non e prevista in base alle risposte precedenti';
+    end if;
+
+    select count(*) into v_manc
+    from public.domande d
+    where d.attiva and d.categoria = 'extra' and d.obbligatoria
+      and private.condizione_extra_ok(d.mostra_se_domanda_id, d.mostra_se_opzioni, d.mostra_se_valori, v_extra)
+      and not exists (
+        select 1 from jsonb_to_recordset(v_extra)
+          as r(domanda_id uuid, valore_numero smallint, opzione_id uuid, opzioni_ids uuid[], testo text)
+        where r.domanda_id = d.id
+          and (r.valore_numero is not null or r.opzione_id is not null or cardinality(r.opzioni_ids) > 0
+               or btrim(coalesce(r.testo, '')) <> ''));
+    if v_manc > 0 then
+      raise exception 'Mancano % risposte obbligatorie nelle domande extra', v_manc;
+    end if;
+
+    -- Scelta multipla: tutte le opzioni segnate stanno nella stessa riga, quindi una riga resta una persona
+    insert into public.risposte_extra(edizione_id, domanda_id, valore_numero, opzione_id, opzioni_ids, testo, corso_id, anno_studente, fuori_corso)
+      select p_edizione, r.domanda_id, r.valore_numero, r.opzione_id, nullif(r.opzioni_ids, '{}'), nullif(btrim(r.testo), ''), v_corso, v_anno, p_fuori_corso
+      from jsonb_to_recordset(v_extra)
+        as r(domanda_id uuid, valore_numero smallint, opzione_id uuid, opzioni_ids uuid[], testo text)
+      where r.valore_numero is not null or r.opzione_id is not null or cardinality(r.opzioni_ids) > 0
+         or btrim(coalesce(r.testo, '')) <> '';
+
+    if jsonb_array_length(v_extra) > 0 then
+      insert into public.partecipazioni_extra(edizione_id, studente_hash) values (p_edizione, p_hash)
+        on conflict do nothing;
+    end if;
+  end if;
+end
+$function$;
+
+drop function private.condizione_extra_ok(uuid, uuid[], jsonb);
+
+-- ===== 033_dati_congelati.sql =====
+-- Le edizioni chiuse restano come sono: eliminando una domanda, una materia, un docente o un corso che ha
+-- dati raccolti, la voce sparisce dal pannello e dal sondaggio ma viene conservata, così statistiche e
+-- report di quelle edizioni non cambiano. I dati si cancellano solo eliminando l'edizione.
+-- Da eseguire UNA volta nell'SQL Editor di Supabase, PRIMA di pubblicare il sito. Non cancella niente.
+
+-- 1. Quando la voce è stata tolta (vuoto: è in uso)
+alter table public.corsi_di_laurea add column eliminato_il timestamptz;
+alter table public.materie add column eliminato_il timestamptz;
+alter table public.docenti add column eliminato_il timestamptz;
+alter table public.domande add column eliminato_il timestamptz;
+
+-- Una voce tolta non può tornare a comparire agli studenti
+alter table public.corsi_di_laurea add constraint corso_eliminato_spento check (eliminato_il is null or not attivo);
+alter table public.materie add constraint materia_eliminata_spenta check (eliminato_il is null or not attiva);
+alter table public.docenti add constraint docente_eliminato_spento check (eliminato_il is null or not attivo);
+alter table public.domande add constraint domanda_eliminata_spenta check (eliminato_il is null or not attiva);
+
+-- Il nome di un corso tolto si può riusare
+alter table public.corsi_di_laurea drop constraint corsi_di_laurea_dipartimento_id_nome_key;
+create unique index corsi_nome_unico on public.corsi_di_laurea (dipartimento_id, nome) where eliminato_il is null;
+
+-- 2. Cancella davvero le voci tolte che non hanno più nessun dato (dopo l'eliminazione di un'edizione)
+create or replace function private.pulisci_eliminati()
+returns void language plpgsql security definer set search_path to '' as $$
+declare v_id uuid;
+begin
+  -- Domande: prima quelle che dipendono da un'altra, poi quelle rimaste senza dipendenti
+  delete from public.domande d
+  where d.eliminato_il is not null and d.mostra_se_domanda_id is not null
+    and not exists (select 1 from public.risposte r where r.domanda_id = d.id)
+    and not exists (select 1 from public.risposte_extra x where x.domanda_id = d.id);
+  delete from public.domande d
+  where d.eliminato_il is not null
+    and not exists (select 1 from public.risposte r where r.domanda_id = d.id)
+    and not exists (select 1 from public.risposte_extra x where x.domanda_id = d.id)
+    and not exists (select 1 from public.domande f where f.mostra_se_domanda_id = d.id);
+
+  for v_id in
+    select k.id from public.corsi_di_laurea k
+    where k.eliminato_il is not null and not exists (
+      select 1 from public.materie_corso mc join public.compilazioni c on c.materia_corso_id = mc.id
+      where mc.corso_id = k.id)
+  loop
+    delete from public.partecipazioni where materia_corso_id in (select id from public.materie_corso where corso_id = v_id);
+    delete from public.materie_corso where corso_id = v_id;
+    delete from public.corsi_di_laurea where id = v_id;
+  end loop;
+
+  for v_id in
+    select m.id from public.materie m
+    where m.eliminato_il is not null and not exists (
+      select 1 from public.materie_corso mc join public.compilazioni c on c.materia_corso_id = mc.id
+      where mc.materia_id = m.id)
+  loop
+    delete from public.partecipazioni where materia_corso_id in (select id from public.materie_corso where materia_id = v_id);
+    delete from public.insegnamenti where materia_id = v_id;
+    delete from public.materie_corso where materia_id = v_id;
+    delete from public.materie where id = v_id;
+  end loop;
+
+  for v_id in
+    select d.id from public.docenti d
+    where d.eliminato_il is not null
+      and not exists (select 1 from public.risposte r join public.insegnamenti i on i.id = r.insegnamento_id
+                      where i.docente_id = d.id)
+      and not exists (select 1 from public.blocchi_saltati b join public.insegnamenti i on i.id = b.insegnamento_id
+                      where i.docente_id = d.id)
+  loop
+    delete from public.insegnamenti where docente_id = v_id;
+    delete from public.docenti where id = v_id;
+  end loop;
+end $$;
+revoke all on function private.pulisci_eliminati() from public, anon, authenticated;
+
+-- 3. «Elimina»: con p_esegui = false dice soltanto cosa succederebbe
+create or replace function public.elimina_voce(p_tipo text, p_id uuid, p_esegui boolean default false)
+returns jsonb
+language plpgsql security definer set search_path to '' as $$
+declare
+  v_ids uuid[];
+  v_mc uuid[];
+  v_ins uuid[];
+  v_comp uuid[];
+  v_risposte bigint := 0;
+  v_extra bigint := 0;
+  v_dip bigint := 0;
+  v_conserva boolean;
+begin
+  if not (select private.e_admin()) then
+    raise exception 'Solo un admin puo eliminare';
+  end if;
+
+  if p_tipo = 'domanda' then
+    if not exists (select 1 from public.domande where id = p_id and eliminato_il is null) then
+      raise exception 'Domanda non trovata';
+    end if;
+    -- La domanda e quelle che dipendono da lei (un solo livello)
+    select coalesce(array_agg(id), '{}'), count(*) filter (where eliminato_il is null)
+      into v_ids, v_dip from public.domande where mostra_se_domanda_id = p_id;
+    v_ids := v_ids || p_id;
+    if exists (select 1 from public.risposte r
+               join public.compilazioni c on c.id = r.compilazione_id
+               join public.edizioni e on e.id = c.edizione_id
+               where e.aperta and r.domanda_id = any(v_ids))
+       or exists (select 1 from public.risposte_extra x join public.edizioni e on e.id = x.edizione_id
+                  where e.aperta and x.domanda_id = any(v_ids)) then
+      raise exception 'L''edizione aperta ha gia risposte a questa domanda: chiudila prima di eliminarla';
+    end if;
+    select count(*) into v_risposte from public.risposte where domanda_id = any(v_ids);
+    select count(*) into v_extra from public.risposte_extra where domanda_id = any(v_ids);
+    v_conserva := v_risposte + v_extra > 0;
+    if p_esegui then
+      -- Prima si spengono quelle che dipendono, poi la domanda
+      update public.domande set attiva = false where id = any(v_ids) and id <> p_id and attiva;
+      update public.domande set attiva = false where id = p_id and attiva;
+      if v_conserva then
+        update public.domande set eliminato_il = now() where id = any(v_ids) and eliminato_il is null;
+      else
+        delete from public.domande where id = any(v_ids) and id <> p_id;
+        delete from public.domande where id = p_id;
+      end if;
+    end if;
+    return jsonb_build_object('risposte', v_risposte + v_extra, 'domande_dipendenti', v_dip, 'conservata', v_conserva);
+
+  elsif p_tipo in ('corso', 'materia') then
+    if p_tipo = 'corso' then
+      if not exists (select 1 from public.corsi_di_laurea where id = p_id and eliminato_il is null) then
+        raise exception 'Corso non trovato';
+      end if;
+      select coalesce(array_agg(id), '{}') into v_mc from public.materie_corso where corso_id = p_id;
+      v_ins := '{}';
+    else
+      if not exists (select 1 from public.materie where id = p_id and eliminato_il is null) then
+        raise exception 'Materia non trovata';
+      end if;
+      select coalesce(array_agg(id), '{}') into v_mc from public.materie_corso where materia_id = p_id;
+      select coalesce(array_agg(id), '{}') into v_ins from public.insegnamenti where materia_id = p_id;
+    end if;
+    select coalesce(array_agg(id), '{}') into v_comp from public.compilazioni where materia_corso_id = any(v_mc);
+    if exists (select 1 from public.compilazioni c join public.edizioni e on e.id = c.edizione_id
+               where e.aperta and c.id = any(v_comp)) then
+      raise exception 'L''edizione aperta ha gia compilazioni che la riguardano: chiudila prima di eliminare';
+    end if;
+    select count(*) into v_risposte from public.risposte where compilazione_id = any(v_comp);
+    v_conserva := cardinality(v_comp) > 0;
+    if p_esegui then
+      if v_conserva then
+        if p_tipo = 'corso' then
+          update public.corsi_di_laurea set attivo = false, eliminato_il = now() where id = p_id;
+        else
+          update public.materie set attiva = false, eliminato_il = now() where id = p_id;
+        end if;
+      else
+        delete from public.partecipazioni where materia_corso_id = any(v_mc);
+        delete from public.insegnamenti where id = any(v_ins);
+        delete from public.materie_corso where id = any(v_mc);
+        if p_tipo = 'corso' then
+          delete from public.corsi_di_laurea where id = p_id;
+        else
+          delete from public.materie where id = p_id;
+        end if;
+      end if;
+    end if;
+    return jsonb_build_object(
+      case when p_tipo = 'corso' then 'materie_collegate' else 'corsi_collegati' end, cardinality(v_mc),
+      'docenti_collegati', cardinality(v_ins), 'compilazioni', cardinality(v_comp), 'risposte', v_risposte,
+      'conservata', v_conserva);
+
+  elsif p_tipo = 'docente' then
+    if not exists (select 1 from public.docenti where id = p_id and eliminato_il is null) then
+      raise exception 'Docente non trovato';
+    end if;
+    select coalesce(array_agg(id), '{}') into v_ins from public.insegnamenti where docente_id = p_id;
+    select coalesce(array_agg(x.compilazione_id), '{}') into v_comp from (
+      select compilazione_id from public.risposte where insegnamento_id = any(v_ins)
+      union
+      select compilazione_id from public.blocchi_saltati where insegnamento_id = any(v_ins)) x;
+    if exists (select 1 from public.compilazioni c join public.edizioni e on e.id = c.edizione_id
+               where e.aperta and c.id = any(v_comp)) then
+      raise exception 'L''edizione aperta ha gia risposte su questo docente: chiudila prima di eliminarlo';
+    end if;
+    select count(*) into v_risposte from public.risposte where insegnamento_id = any(v_ins);
+    v_conserva := cardinality(v_comp) > 0;
+    if p_esegui then
+      if v_conserva then
+        update public.docenti set attivo = false, eliminato_il = now() where id = p_id;
+      else
+        delete from public.insegnamenti where id = any(v_ins);
+        delete from public.docenti where id = p_id;
+      end if;
+    end if;
+    return jsonb_build_object('materie_collegate', cardinality(v_ins), 'risposte', v_risposte, 'conservata', v_conserva);
+
+  elsif p_tipo = 'edizione' then
+    if not exists (select 1 from public.edizioni where id = p_id) then raise exception 'Edizione non trovata'; end if;
+    if exists (select 1 from public.edizioni where id = p_id and aperta) then
+      raise exception 'Chiudi prima l''edizione: un''edizione aperta non si elimina';
+    end if;
+    select coalesce(array_agg(id), '{}') into v_comp from public.compilazioni where edizione_id = p_id;
+    select count(*) into v_risposte from public.risposte where compilazione_id = any(v_comp);
+    select count(*) into v_extra from public.risposte_extra where edizione_id = p_id;
+    if p_esegui then
+      delete from public.risposte_extra where edizione_id = p_id;
+      delete from public.partecipazioni_extra where edizione_id = p_id;
+      delete from public.partecipazioni where edizione_id = p_id;
+      delete from public.compilazioni where id = any(v_comp);
+      delete from public.edizioni where id = p_id;
+      perform private.pulisci_eliminati();
+    end if;
+    return jsonb_build_object('compilazioni', cardinality(v_comp), 'risposte', v_risposte + v_extra);
+
+  else
+    raise exception 'Tipo non valido';
+  end if;
+end $$;
+revoke all on function public.elimina_voce(text, uuid, boolean) from public, anon;
+grant execute on function public.elimina_voce(text, uuid, boolean) to authenticated;
+
 commit;

@@ -4,13 +4,15 @@ import { useElenco } from '../../../lib/useElenco'
 import { argomenti, type Filtri } from './filtri'
 
 export type EdizioneRif = { id: string; nome: string; aperta: boolean; created_at: string }
-export type CorsoRif = { id: string; nome: string; tipo: string; durata_anni: number }
-export type MateriaRif = { id: string; nome: string }
+// eliminato_il: voce tolta dal pannello ma conservata, perché ha dati in edizioni chiuse
+export type CorsoRif = { id: string; nome: string; tipo: string; durata_anni: number; eliminato_il?: string | null }
+export type MateriaRif = { id: string; nome: string; eliminato_il?: string | null }
 export type MateriaCorsoRif = { id: string; materia_id: string; corso_id: string; anno: number }
-export type DocenteRif = { id: string; nome: string; cognome: string }
+export type DocenteRif = { id: string; nome: string; cognome: string; eliminato_il?: string | null }
 export type InsegnamentoRif = { materia_id: string; docente_id: string }
 export type DomandaRif = {
   id: string
+  eliminato_il?: string | null
   testo: string
   categoria: string
   tipo_risposta: string
@@ -67,11 +69,11 @@ export function useRiferimenti() {
     'rif-edizioni',
   )
   const corsi = useElenco<CorsoRif>(
-    () => supabase.from('corsi_di_laurea').select('id, nome, tipo, durata_anni').order('nome'),
+    () => supabase.from('corsi_di_laurea').select('id, nome, tipo, durata_anni, eliminato_il').order('nome'),
     'rif-corsi',
   )
   const materie = useElenco<MateriaRif>(
-    () => supabase.from('materie').select('id, nome').order('nome'),
+    () => supabase.from('materie').select('id, nome, eliminato_il').order('nome'),
     'rif-materie',
   )
   const materieCorso = useElenco<MateriaCorsoRif>(
@@ -79,7 +81,7 @@ export function useRiferimenti() {
     'rif-materie-corso',
   )
   const docenti = useElenco<DocenteRif>(
-    () => supabase.from('docenti').select('id, nome, cognome').order('cognome').order('nome'),
+    () => supabase.from('docenti').select('id, nome, cognome, eliminato_il').order('cognome').order('nome'),
     'rif-docenti',
   )
   const insegnamenti = useElenco<InsegnamentoRif>(
@@ -90,7 +92,7 @@ export function useRiferimenti() {
     () =>
       supabase
         .from('domande')
-        .select('id, testo, categoria, tipo_risposta, scala_min, scala_max, ordine, opzioni_risposta(id, testo, ordine)')
+        .select('id, testo, categoria, tipo_risposta, scala_min, scala_max, ordine, eliminato_il, opzioni_risposta(id, testo, ordine)')
         .order('ordine'),
     'rif-domande',
   )

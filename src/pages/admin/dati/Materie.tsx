@@ -11,21 +11,27 @@ import DocentiMateria from './DocentiMateria'
 import FormMateria from './FormMateria'
 
 type Materia = Tables<'materie'> & {
-  materie_corso: { anno: number; corsi_di_laurea: { id: string; nome: string } | null }[]
-  insegnamenti: { docenti: { nome: string; cognome: string } | null }[]
+  materie_corso: { anno: number; corsi_di_laurea: { id: string; nome: string; eliminato_il: string | null } | null }[]
+  insegnamenti: { docenti: { nome: string; cognome: string; eliminato_il: string | null } | null }[]
 }
 
 export default function Materie() {
-  const { righe, errore, ricarica } = useElenco<Materia>(
-    () =>
-      supabase
-        .from('materie')
-        .select(
-          '*, materie_corso(anno, corsi_di_laurea(id, nome)), insegnamenti(docenti(nome, cognome))',
-        )
-        .order('nome'),
-    'materie',
-  )
+  const { righe, errore, ricarica } = useElenco<Materia>(async () => {
+    const { data, error } = await supabase
+      .from('materie')
+      .select(
+        '*, materie_corso(anno, corsi_di_laurea(id, nome, eliminato_il)), insegnamenti(docenti(nome, cognome, eliminato_il))',
+      )
+      .is('eliminato_il', null)
+      .order('nome')
+    // Corsi e docenti eliminati restano collegati per le vecchie statistiche, ma qui non si mostrano
+    const visibili = data?.map((materia) => ({
+      ...materia,
+      materie_corso: materia.materie_corso.filter((mc) => !mc.corsi_di_laurea?.eliminato_il),
+      insegnamenti: materia.insegnamenti.filter((i) => !i.docenti?.eliminato_il),
+    }))
+    return { data: visibili ?? null, error }
+  }, 'materie')
   const [modifica, setModifica] = useState<Materia | 'nuovo' | null>(null)
   const [cerca, setCerca] = useState('')
   const [corsoFiltro, setCorsoFiltro] = useState('')

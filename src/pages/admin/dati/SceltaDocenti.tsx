@@ -23,6 +23,7 @@ export function useSceltaDocenti() {
       supabase
         .from('docenti')
         .select('id, nome, cognome, attivo')
+        .is('eliminato_il', null)
         .order('cognome')
         .order('nome'),
     'docenti-tutti',

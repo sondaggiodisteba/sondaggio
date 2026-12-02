@@ -195,7 +195,7 @@ function DettaglioMateria({
     .filter((d) => CATEGORIE_DOCENTE.includes(d.categoria))
     .sort((a, b) => a.ordine - b.ordine)
 
-  const datiDocenti = (vedeDocenti ? docentiMateria : []).map((doc) => {
+  const tuttiIDocenti = (vedeDocenti ? docentiMateria : []).map((doc) => {
     const righeDoc = (perDocente.righe ?? []).filter((r) => r.docente_id === doc.id)
     const agg = new Map<string, Agg>(righeDoc.map((r) => [r.domanda_id, daRiga(r)]))
     return {
@@ -207,6 +207,10 @@ function DettaglioMateria({
       scritte: domandeDocente.filter((d) => d.tipo_risposta === 'testo' && testiDi(d.id, doc.id).length > 0),
     }
   })
+  // Un docente eliminato compare solo dove ha dati
+  const datiDocenti = tuttiIDocenti.filter(
+    (x) => !x.doc.eliminato_il || x.conDati.length > 0 || x.scritte.length > 0 || x.nSaltati > 0,
+  )
 
   const daEsportare =
     conDati.length > 0 ||
@@ -255,7 +259,7 @@ function DettaglioMateria({
         <Tessera valore={n} etichetta={n === 1 ? 'compilazione' : 'compilazioni'} />
         <Tessera valore={media === null ? '—' : formatta(media)} etichetta="media generale" />
         {vedeDocenti && (
-          <Tessera valore={docentiMateria.length} etichetta={docentiMateria.length === 1 ? 'docente' : 'docenti'} />
+          <Tessera valore={datiDocenti.length} etichetta={datiDocenti.length === 1 ? 'docente' : 'docenti'} />
         )}
         {daEsportare && (
           // Fermo finché non arrivano i dati dei docenti, altrimenti il file uscirebbe senza
@@ -297,7 +301,7 @@ function DettaglioMateria({
           I dati sui singoli docenti sono visibili solo agli admin e a chi è stato autorizzato.
         </Avviso>
       ) : (
-        docentiMateria.length > 0 && (
+        datiDocenti.length > 0 && (
           <section>
             <h3 className="mb-2 text-sm font-semibold text-slate-700">Docenti della materia</h3>
             <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">

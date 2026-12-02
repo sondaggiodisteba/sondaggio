@@ -20,6 +20,7 @@ export default function Domande() {
       supabase
         .from('domande')
         .select('*, collegamenti_domanda(count), risposte(count), risposte_extra(count)')
+        .is('eliminato_il', null)
         .order('ordine')
         .order('created_at'),
     'domande',
@@ -56,6 +57,7 @@ export default function Domande() {
         gruppo: d.gruppo,
         mostra_se_domanda_id: d.mostra_se_domanda_id,
         mostra_se_opzioni: d.mostra_se_opzioni,
+        mostra_se_valori: d.mostra_se_valori,
         ambito_docente: d.ambito_docente,
         tipo_risposta: d.tipo_risposta,
         scala_min: d.scala_min,
@@ -268,6 +270,7 @@ export default function Domande() {
                             <span>
                               · Solo se «
                               {(righe ?? []).find((x) => x.id === d.mostra_se_domanda_id)?.testo ?? '…'}»
+                              {(d.mostra_se_valori ?? []).length > 0 && ` ha voto ${d.mostra_se_valori.join(' o ')}`}
                             </span>
                           )}
                           <span>· {NOME_TIPO[d.tipo_risposta] ?? d.tipo_risposta}</span>

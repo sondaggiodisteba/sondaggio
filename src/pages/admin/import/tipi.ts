@@ -59,7 +59,7 @@ const TIPI_CORSO: Record<string, string> = {
 async function preparaCorsi(tabella: string[][]): Promise<Anteprima> {
   const righeFile = leggi(tabella, ['nome', 'tipo', 'durata_anni'])
   const esistenti = await carica(
-    supabase.from('corsi_di_laurea').select('nome') as Lettura<{ nome: string }>,
+    supabase.from('corsi_di_laurea').select('nome').is('eliminato_il', null) as Lettura<{ nome: string }>,
     'i corsi',
   )
   const noti = new Set(esistenti.map((c) => norm(c.nome)))
@@ -108,7 +108,7 @@ async function preparaCorsi(tabella: string[][]): Promise<Anteprima> {
 async function preparaMaterieCorso(tabella: string[][]): Promise<Anteprima> {
   const righeFile = leggi(tabella, ['corso', 'materia', 'cfu', 'anno'])
   const corsi = await carica(
-    supabase.from('corsi_di_laurea').select('id, nome, durata_anni') as Lettura<{
+    supabase.from('corsi_di_laurea').select('id, nome, durata_anni').is('eliminato_il', null) as Lettura<{
       id: string
       nome: string
       durata_anni: number
@@ -116,7 +116,7 @@ async function preparaMaterieCorso(tabella: string[][]): Promise<Anteprima> {
     'i corsi',
   )
   const materie = await carica(
-    supabase.from('materie').select('id, nome') as Lettura<{ id: string; nome: string }>,
+    supabase.from('materie').select('id, nome').is('eliminato_il', null) as Lettura<{ id: string; nome: string }>,
     'le materie',
   )
   const collegamenti = await carica(
@@ -200,7 +200,7 @@ async function preparaMaterieCorso(tabella: string[][]): Promise<Anteprima> {
 async function preparaDocenti(tabella: string[][]): Promise<Anteprima> {
   const righeFile = leggi(tabella, ['cognome', 'nome'])
   const esistenti = await carica(
-    supabase.from('docenti').select('nome, cognome') as Lettura<{ nome: string; cognome: string }>,
+    supabase.from('docenti').select('nome, cognome').is('eliminato_il', null) as Lettura<{ nome: string; cognome: string }>,
     'i docenti',
   )
   const chiave = (cognome: string, nome: string) => `${norm(cognome)}|${norm(nome)}`
@@ -238,11 +238,11 @@ async function preparaDocenti(tabella: string[][]): Promise<Anteprima> {
 async function preparaInsegnamenti(tabella: string[][]): Promise<Anteprima> {
   const righeFile = leggi(tabella, ['materia', 'cognome', 'nome'])
   const materie = await carica(
-    supabase.from('materie').select('id, nome') as Lettura<{ id: string; nome: string }>,
+    supabase.from('materie').select('id, nome').is('eliminato_il', null) as Lettura<{ id: string; nome: string }>,
     'le materie',
   )
   const docenti = await carica(
-    supabase.from('docenti').select('id, nome, cognome') as Lettura<{
+    supabase.from('docenti').select('id, nome, cognome').is('eliminato_il', null) as Lettura<{
       id: string
       nome: string
       cognome: string

@@ -367,6 +367,13 @@ export function componiReport({
       .filter((i) => i.materia_id === richiesta.id)
       .map((i) => rif.docenti.find((d) => d.id === i.docente_id))
       .filter((d) => d !== undefined)
+      // Un docente eliminato compare solo dove ha dati
+      .filter(
+        (d) =>
+          !d.eliminato_il ||
+          dati.perDocente.some((r) => r.docente_id === d.id) ||
+          dati.saltati.some((s) => s.docente_id === d.id),
+      )
       .sort((a, b) => a.cognome.localeCompare(b.cognome, 'it'))
 
     modello.titolo = nome

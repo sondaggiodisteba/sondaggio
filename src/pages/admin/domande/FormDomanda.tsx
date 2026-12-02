@@ -104,8 +104,9 @@ export default function FormDomanda({ domanda, onAnnulla, onSalvato }: Props) {
   const [nuovoGruppo, setNuovoGruppo] = useState(false)
   // Condizione «mostra solo se»: la domanda da cui dipende e le sue risposte che la fanno comparire
   const [condDomanda, setCondDomanda] = useState(domanda?.mostra_se_domanda_id ?? '')
+  // Gli id delle opzioni oppure, se si dipende da un voto, i voti scritti come testo
   const [condOpzioni, setCondOpzioni] = useState<Set<string>>(
-    new Set(domanda?.mostra_se_opzioni ?? []),
+    new Set([...(domanda?.mostra_se_opzioni ?? []), ...(domanda?.mostra_se_valori ?? []).map(String)]),
   )
   const [tipo, setTipo] = useState(domanda?.tipo_risposta ?? 'scala')
   // Con risposte già raccolte il tipo resta fisso, tranne il passaggio da scelta singola a multipla:
@@ -141,17 +142,24 @@ export default function FormDomanda({ domanda, onAnnulla, onSalvato }: Props) {
     .filter((g) => g !== '')
     .sort((a, b) => a.localeCompare(b))
 
-  // Domande da cui questa può dipendere: a scelta singola o multipla, della stessa categoria, a loro volta non condizionate
+  // Domande da cui questa può dipendere: a scelta o con un voto, della stessa categoria, a loro volta non condizionate
   const condizionabile = ['generica', 'generica_docente', 'extra'].includes(categoria)
-  const genitori = useElenco<{ id: string; testo: string }>(
+  const genitori = useElenco<{
+    id: string
+    testo: string
+    tipo_risposta: string
+    scala_min: number | null
+    scala_max: number | null
+  }>(
     async () =>
       condizionabile
         ? await supabase
             .from('domande')
-            .select('id, testo')
+            .select('id, testo, tipo_risposta, scala_min, scala_max')
             .eq('categoria', categoria)
-            .in('tipo_risposta', ['scelta_singola', 'scelta_multipla'])
+            .in('tipo_risposta', ['scelta_singola', 'scelta_multipla', 'scala'])
             .is('mostra_se_domanda_id', null)
+            .is('eliminato_il', null)
             .order('ordine')
         : { data: [], error: null },
     `genitori-${categoria}`,
@@ -168,11 +176,23 @@ export default function FormDomanda({ domanda, onAnnulla, onSalvato }: Props) {
     `opzioni-genitore-${condDomanda}`,
   )
 
+  // Le risposte fra cui scegliere: le opzioni, oppure i voti se la domanda da cui dipende è una scala
+  const genitore = genitori.righe?.find((g) => g.id === condDomanda)
+  const dipendeDaVoto = genitore?.tipo_risposta === 'scala'
+  const vociGenitore: { id: string; testo: string }[] | null =
+    genitori.righe === null
+      ? null
+      : dipendeDaVoto
+        ? Array.from({ length: (genitore.scala_max ?? 5) - (genitore.scala_min ?? 1) + 1 }, (_, i) => {
+            const voto = (genitore.scala_min ?? 1) + i
+            return { id: String(voto), testo: `Voto ${voto}` }
+          })
+        : opzioniGenitore.righe
+
   // Solo le risposte scelte che esistono ancora nella domanda da cui dipende
-  const idOpzioniGenitore = new Set((opzioniGenitore.righe ?? []).map((o) => o.id))
-  const condValide = new Set([...condOpzioni].filter((o) => idOpzioniGenitore.has(o)))
-  const condOrfane =
-    opzioniGenitore.righe !== null && condDomanda !== '' && condValide.size < condOpzioni.size
+  const idVociGenitore = new Set((vociGenitore ?? []).map((o) => o.id))
+  const condValide = new Set([...condOpzioni].filter((o) => idVociGenitore.has(o)))
+  const condOrfane = vociGenitore !== null && condDomanda !== '' && condValide.size < condOpzioni.size
 
   const materie = useElenco<{ id: string; nome: string }>(
     () => supabase.from('materie').select('id, nome').eq('attiva', true).order('nome'),
@@ -189,7 +209,12 @@ export default function FormDomanda({ domanda, onAnnulla, onSalvato }: Props) {
     'docenti-attivi',
   )
   const insegnamenti = useElenco<InsegnamentoVoce>(
-    () => supabase.from('insegnamenti').select('id, materie(nome), docenti(nome, cognome)'),
+    async () => {
+      const { data, error } = await supabase
+        .from('insegnamenti')
+        .select('id, materie(nome, eliminato_il), docenti(nome, cognome, eliminato_il)')
+      return { data: data?.filter((i) => !i.materie?.eliminato_il && !i.docenti?.eliminato_il) ?? null, error }
+    },
     'insegnamenti',
   )
 
@@ -273,7 +298,9 @@ export default function FormDomanda({ domanda, onAnnulla, onSalvato }: Props) {
       scala_min: tipo === 'scala' ? Number(scalaMin) : null,
       scala_max: tipo === 'scala' ? Number(scalaMax) : null,
       mostra_se_domanda_id: condizionata ? condDomanda : null,
-      mostra_se_opzioni: condizionata ? [...condValide] : [],
+      mostra_se_opzioni: condizionata && !dipendeDaVoto ? [...condValide] : [],
+      mostra_se_valori:
+        condizionata && dipendeDaVoto ? [...condValide].map(Number).sort((a, b) => a - b) : [],
     }
 
     // Una domanda nuova, o spostata in un'altra categoria, va in fondo alla categoria:
@@ -590,7 +617,7 @@ export default function FormDomanda({ domanda, onAnnulla, onSalvato }: Props) {
                   dipende è stata modificata. Scegli di nuovo la risposta che fa comparire questa domanda.
                 </Avviso>
               )}
-              {(opzioniGenitore.righe ?? []).map((o) => (
+              {(vociGenitore ?? []).map((o) => (
                 <label key={o.id} className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
@@ -610,8 +637,9 @@ export default function FormDomanda({ domanda, onAnnulla, onSalvato }: Props) {
             </fieldset>
           )}
           <p className="text-sm text-slate-500">
-            Serve a chiedere «È utile?» solo a chi risponde «Sì» a «C'è un tutoraggio?». La domanda da cui
-            dipende deve essere a scelta singola o multipla, della stessa categoria e attiva prima di questa.
+            Serve a chiedere «È utile?» solo a chi risponde «Sì» a «C'è un tutoraggio?», oppure «Cosa non
+            va?» solo a chi ha dato 1 o 2. La domanda da cui dipende deve essere a scelta o con un voto, della
+            stessa categoria e attiva prima di questa.
           </p>
         </div>
       )}

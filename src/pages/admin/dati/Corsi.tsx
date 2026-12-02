@@ -22,7 +22,10 @@ import { useAvvisoVoce } from '../../../lib/useAvvisoVoce'
 import { useElenco } from '../../../lib/useElenco'
 import MaterieCorso from './MaterieCorso'
 
-type Corso = Tables<'corsi_di_laurea'> & { materie_corso: { count: number }[] }
+type Corso = Tables<'corsi_di_laurea'> & { materie_corso: { materie: { eliminato_il: string | null } | null }[] }
+
+// Quante materie ha il corso, senza contare quelle eliminate
+const quanteMaterie = (c: Corso) => c.materie_corso.filter((mc) => !mc.materie?.eliminato_il).length
 
 // Cosa sta facendo il modulo aperto
 type Modulo = { azione: 'nuovo' } | { azione: 'modifica' | 'duplica'; corso: Corso }
@@ -45,7 +48,12 @@ function nomeCopia(nome: string, esistenti: string[]) {
 
 export default function Corsi() {
   const { righe, errore, ricarica } = useElenco<Corso>(
-    () => supabase.from('corsi_di_laurea').select('*, materie_corso(count)').order('nome'),
+    () =>
+      supabase
+        .from('corsi_di_laurea')
+        .select('*, materie_corso(materie(eliminato_il))')
+        .is('eliminato_il', null)
+        .order('nome'),
     'corsi',
   )
   const [modulo, setModulo] = useState<Modulo | null>(null)
@@ -59,7 +67,7 @@ export default function Corsi() {
   const corsiAperti = gruppi.find((g) => g.id === tipoAperto)?.corsi ?? []
 
   async function cambiaStato(corso: Corso) {
-    const nMaterie = corso.materie_corso[0]?.count ?? 0
+    const nMaterie = quanteMaterie(corso)
     if (corso.attivo && nMaterie > 0) {
       const ok = window.confirm(
         `Il corso ha ${nMaterie} materie collegate. Disattivandolo non sarà più scelto dagli studenti. Continuare?`,
@@ -134,8 +142,8 @@ export default function Corsi() {
                   <StatoPill attivo={c.attivo} />
                 </div>
                 <p className="text-sm text-slate-500">
-                  {c.durata_anni} anni · {c.materie_corso[0]?.count ?? 0}{' '}
-                  {c.materie_corso[0]?.count === 1 ? 'materia' : 'materie'}
+                  {c.durata_anni} anni · {quanteMaterie(c)}{' '}
+                  {quanteMaterie(c) === 1 ? 'materia' : 'materie'}
                   {c.anni_attivi && (
                     <span className="font-semibold text-pericolo-testo">
                       {' '}
@@ -188,12 +196,14 @@ async function duplicaCorso(
 ): Promise<string | null> {
   const { data: materie, error: errLettura } = await supabase
     .from('materie_corso')
-    .select('materia_id, anno')
+    .select('materia_id, anno, materie(eliminato_il)')
     .eq('corso_id', origine.id)
   if (errLettura) return messaggioErrore(errLettura)
+  // Le materie eliminate restano legate al corso originale per le sue vecchie statistiche: nella copia non vanno
+  const daCopiare = (materie ?? []).filter((m) => !m.materie?.eliminato_il)
 
   // Si controlla prima di creare qualcosa: il database rifiuterebbe comunque quelle materie
-  const ultimoAnno = Math.max(0, ...(materie ?? []).map((m) => m.anno))
+  const ultimoAnno = Math.max(0, ...daCopiare.map((m) => m.anno))
   if (ultimoAnno > valori.durata_anni) {
     return `Il corso ha materie fino al ${ultimoAnno}° anno: la durata non può essere inferiore.`
   }
@@ -209,10 +219,10 @@ async function duplicaCorso(
       : messaggioErrore(errCorso)
   }
 
-  if (!materie || materie.length === 0) return null
+  if (daCopiare.length === 0) return null
   const { error: errMaterie } = await supabase
     .from('materie_corso')
-    .insert(materie.map((m) => ({ materia_id: m.materia_id, anno: m.anno, corso_id: copia.id })))
+    .insert(daCopiare.map((m) => ({ materia_id: m.materia_id, anno: m.anno, corso_id: copia.id })))
   if (!errMaterie) return null
 
   // Le materie si inseriscono tutte o nessuna: senza, si toglie anche il corso appena creato
@@ -258,7 +268,7 @@ function FormCorso({
       : modulo.azione === 'modifica'
         ? 'Modifica corso'
         : `Duplica «${modulo.corso.nome}»`
-  const nMaterie = corso?.materie_corso[0]?.count ?? 0
+  const nMaterie = corso ? quanteMaterie(corso) : 0
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()

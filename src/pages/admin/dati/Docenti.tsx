@@ -20,14 +20,18 @@ import { supabase } from '../../../lib/supabase'
 import { useAvvisoVoce } from '../../../lib/useAvvisoVoce'
 import { useElenco } from '../../../lib/useElenco'
 
-type Docente = Tables<'docenti'> & { insegnamenti: { count: number }[] }
+type Docente = Tables<'docenti'> & { insegnamenti: { materie: { eliminato_il: string | null } | null }[] }
+
+// In quante materie insegna, senza contare quelle eliminate
+const quanteMaterie = (d: Docente) => d.insegnamenti.filter((i) => !i.materie?.eliminato_il).length
 
 export default function Docenti() {
   const { righe, errore, ricarica } = useElenco<Docente>(
     () =>
       supabase
         .from('docenti')
-        .select('*, insegnamenti(count)')
+        .select('*, insegnamenti(materie(eliminato_il))')
+        .is('eliminato_il', null)
         .order('cognome')
         .order('nome'),
     'docenti',
@@ -37,7 +41,7 @@ export default function Docenti() {
   const { segnala, togli, testoDi } = useAvvisoVoce()
 
   async function cambiaStato(d: Docente) {
-    const n = d.insegnamenti[0]?.count ?? 0
+    const n = quanteMaterie(d)
     if (d.attivo && n > 0) {
       const ok = window.confirm(
         `Il docente è collegato a ${n} materie. Disattivandolo non comparirà più agli studenti. Continuare?`,
@@ -103,8 +107,8 @@ export default function Docenti() {
                   </p>
                   <StatoPill attivo={d.attivo} />
                 </div>
-                <p className="text-sm text-slate-500">{d.insegnamenti[0]?.count ?? 0}{' '}
-                  {d.insegnamenti[0]?.count === 1 ? 'materia' : 'materie'}
+                <p className="text-sm text-slate-500">{quanteMaterie(d)}{' '}
+                  {quanteMaterie(d) === 1 ? 'materia' : 'materie'}
                 </p>
               </div>
               <Azioni>
@@ -153,7 +157,7 @@ function FormDocente({
     // Un nuovo docente (o un nome cambiato) uguale a uno già presente chiede conferma
     const cambiato = !docente || chiaveNome(docente) !== chiaveNome(valori)
     if (!forza && cambiato) {
-      const { data } = await supabase.from('docenti').select('id, nome, cognome, attivo')
+      const { data } = await supabase.from('docenti').select('id, nome, cognome, attivo').is('eliminato_il', null)
       const uguale = trovaUguale(
         (data ?? []).filter((d) => d.id !== docente?.id),
         valori,

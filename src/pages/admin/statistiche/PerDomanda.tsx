@@ -70,7 +70,10 @@ export default function PerDomanda({
           .join(' · '),
       }))
 
-  const visibili = domande.filter((d) => vedeDocenti || !CATEGORIE_DOCENTE.includes(d.categoria))
+  // Una domanda eliminata compare solo nelle edizioni in cui ha risposte
+  const visibili = domande
+    .filter((d) => vedeDocenti || !CATEGORIE_DOCENTE.includes(d.categoria))
+    .filter((d) => !d.eliminato_il || (perDomanda.get(d.id)?.n ?? 0) > 0 || testiDi(d.id).length > 0)
 
   function esporta() {
     return esportaExcel({

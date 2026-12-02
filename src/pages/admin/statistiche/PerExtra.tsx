@@ -56,8 +56,14 @@ export default function PerExtra({ edizione, domande }: Props) {
     return [nomeCorso.get(t.corso_id) ?? 'Corso', anno].filter(Boolean).join(' · ')
   }
 
-  const extra = domande.filter((d) => d.categoria === 'extra').sort((a, b) => a.ordine - b.ordine)
   const perDomanda = new Map<string, Agg>((stat.righe ?? []).map((r) => [r.domanda_id, daRiga(r)]))
+  // Una domanda eliminata compare solo nelle edizioni in cui ha risposte
+  const extra = domande
+    .filter((d) => d.categoria === 'extra')
+    .filter(
+      (d) => !d.eliminato_il || perDomanda.has(d.id) || (testi.righe ?? []).some((t) => t.domanda_id === d.id),
+    )
+    .sort((a, b) => a.ordine - b.ordine)
 
   async function nascondi(id: string, nascosta: boolean) {
     const { error } = await supabase.rpc('nascondi_risposta_extra', { p_id: id, p_nascosta: nascosta })

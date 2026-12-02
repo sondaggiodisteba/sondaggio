@@ -16,6 +16,13 @@ const indiceTono = (i: number, totale: number) =>
 
 const percento = (parte: number, totale: number) => (totale > 0 ? Math.round((parte / totale) * 100) : 0)
 
+// Colori delle fette, in ordine fisso: seguono la posizione della voce, non quanto è stata scelta, così
+// la stessa risposta ha lo stesso colore in tutto il report. Provati per chi distingue male i colori;
+// alcuni sono chiari sul bianco, per questo accanto alla torta ci sono sempre nomi e numeri.
+const FETTE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17']
+// Sulle fette scure la percentuale si scrive in bianco
+const FETTE_SCURE = new Set(['#257de0', '#008a17'])
+
 // Dove cade una media sulla linea da 1 a 5
 const posizione = (m: number) => `${Math.min(100, Math.max(0, ((m - 1) / 4) * 100))}%`
 
@@ -97,34 +104,87 @@ function BarreOrizzontali({ righe }: { righe: Barra[] }) {
   )
 }
 
-function Colonne({ righe }: { righe: Barra[] }) {
-  const massimo = Math.max(1, ...righe.map((r) => r.valore))
-  const passo = 340 / righe.length
-  const larghezza = Math.min(44, passo * 0.6)
+// Come si divide un totale. Oltre sei voci le fette diventano illeggibili: lì si usano le barre.
+function Torta({ righe, totale, titolo }: { righe: Barra[]; totale: number; titolo: string }) {
+  const somma = righe.reduce((s, r) => s + r.valore, 0)
+  if (somma === 0) return <BarreOrizzontali righe={righe} />
+
+  const centro = 60
+  const raggio = 58
+  const punto = (quota: number, r: number) => {
+    const angolo = quota * 2 * Math.PI - Math.PI / 2
+    return `${(centro + r * Math.cos(angolo)).toFixed(2)} ${(centro + r * Math.sin(angolo)).toFixed(2)}`
+  }
+  const fette = righe.map((riga, i) => {
+    const da = righe.slice(0, i).reduce((s, r) => s + r.valore, 0) / somma
+    return { riga, colore: FETTE[i], da, quanta: riga.valore / somma }
+  })
+
   return (
-    <svg
-      viewBox="0 0 340 140"
-      width="100%"
-      role="img"
-      aria-label={righe.map((r) => `${r.nome}: ${r.valore}`).join(', ')}
-    >
-      <line x1="0" y1="118" x2="340" y2="118" stroke="#cbd5e1" />
-      {righe.map((r, i) => {
-        const centro = passo * i + passo / 2
-        const alta = (r.valore / massimo) * 96
-        return (
-          <g key={r.nome}>
-            <rect x={centro - larghezza / 2} y={118 - alta} width={larghezza} height={alta} rx="2" fill="#247a9a" />
-            <text x={centro} y={113 - alta} textAnchor="middle" fontSize="10" fontWeight="700" fill="#16212a">
-              {r.valore}
-            </text>
-            <text x={centro} y="132" textAnchor="middle" fontSize="10" fill="#475569">
-              {r.nome}
-            </text>
-          </g>
-        )
-      })}
-    </svg>
+    <div className="torta">
+      <svg
+        viewBox="0 0 120 120"
+        width="112"
+        height="112"
+        role="img"
+        aria-label={`${titolo}. ${righe.map((r) => `${r.nome}: ${r.valore}`).join(', ')}`}
+      >
+        {fette.map(({ riga, colore, da, quanta }) => {
+          if (quanta === 0) return null
+          const [x, y] = punto(da + quanta / 2, raggio * 0.62).split(' ')
+          return (
+            <g key={riga.nome}>
+              {quanta === 1 ? (
+                <circle cx={centro} cy={centro} r={raggio} fill={colore} />
+              ) : (
+                <path
+                  d={`M ${centro} ${centro} L ${punto(da, raggio)} A ${raggio} ${raggio} 0 ${quanta > 0.5 ? 1 : 0} 1 ${punto(da + quanta, raggio)} Z`}
+                  fill={colore}
+                  stroke="#ffffff"
+                  strokeWidth="1.5"
+                  strokeLinejoin="round"
+                >
+                  <title>{`${riga.nome}: ${riga.valore} (${percento(riga.valore, totale)}%)`}</title>
+                </path>
+              )}
+              {quanta >= 0.09 && (
+                <text
+                  x={quanta === 1 ? centro : x}
+                  y={quanta === 1 ? centro : y}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontSize="10"
+                  fontWeight="700"
+                  fill={FETTE_SCURE.has(colore) ? '#ffffff' : '#16212a'}
+                >
+                  {percento(riga.valore, totale)}%
+                </text>
+              )}
+            </g>
+          )
+        })}
+      </svg>
+      <ul className="legenda">
+        {fette.map(({ riga, colore }) => (
+          <li key={riga.nome}>
+            <span className="quadratino" style={{ backgroundColor: colore }} />
+            <span className="legenda-nome">{riga.nome}</span>
+            <span className="legenda-numero">{riga.valore}</span>
+            <strong>{percento(riga.valore, totale)}%</strong>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+// La torta se le voci sono abbastanza poche, altrimenti le barre
+function Ripartizione({ righe, titolo }: { righe: Barra[]; titolo: string }) {
+  const totale = righe.reduce((s, r) => s + r.valore, 0)
+  return righe.length <= FETTE.length ? (
+    <Torta righe={righe} totale={totale} titolo={titolo} />
+  ) : (
+    <BarreOrizzontali righe={righe} />
   )
 }
 
@@ -259,6 +319,12 @@ function Domanda({ risultato: { domanda, agg }, tutto }: { risultato: Risultato;
             )
           })}
         </div>
+      ) : !multipla && righe.length <= FETTE.length ? (
+        <Torta
+          righe={righe.map((v) => ({ nome: v.etichetta, valore: v.conteggio }))}
+          totale={agg.n}
+          titolo={domanda.testo}
+        />
       ) : (
         <ul className="barre opzioni">
           {righe.map((v) => (
@@ -372,12 +438,12 @@ export default function Documento({ modello, logo }: { modello: Modello; logo: s
           <div className="colonne">
             {m.perCorso.length > 1 && (
               <Riquadro titolo="Compilazioni per corso di laurea">
-                <BarreOrizzontali righe={m.perCorso} />
+                <Ripartizione righe={m.perCorso} titolo="Compilazioni per corso di laurea" />
               </Riquadro>
             )}
             {m.perAnno.length > 1 && (
               <Riquadro titolo="Compilazioni per anno della materia">
-                <Colonne righe={m.perAnno} />
+                <Ripartizione righe={m.perAnno} titolo="Compilazioni per anno della materia" />
               </Riquadro>
             )}
           </div>

@@ -15,6 +15,8 @@ export type DomandaCompleta = {
   // Se presente, la domanda compare solo quando la risposta a quella domanda è una di queste opzioni
   mostra_se_domanda_id: string | null
   mostra_se_opzioni: string[]
+  // Se la domanda da cui dipende è un voto: i voti che la fanno comparire
+  mostra_se_valori: number[]
   ambito_docente: string | null
   tipo_risposta: string
   scala_min: number | null
@@ -157,7 +159,9 @@ export function visibile(
 ): boolean {
   if (!d.mostra_se_domanda_id) return true
   const valore = risposte[chiaveRisposta(d.mostra_se_domanda_id, insegnamentoId)]
-  return opzioniScelte(valore).some((o) => d.mostra_se_opzioni.includes(o))
+  // Un voto si confronta con i voti indicati, una scelta con le opzioni
+  const voti = (d.mostra_se_valori ?? []).map(String)
+  return opzioniScelte(valore).some((o) => d.mostra_se_opzioni.includes(o) || voti.includes(o))
 }
 
 // Domande obbligatorie senza risposta (i docenti saltati e le domande nascoste non contano)

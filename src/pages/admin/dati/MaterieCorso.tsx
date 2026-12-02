@@ -72,11 +72,12 @@ export default function MaterieCorso({
 
   const collegamenti = useElenco<Collegamento>(async () => {
     if (!corsoId) return { data: [], error: null }
-    return await supabase
+    const { data, error } = await supabase
       .from('materie_corso')
-      .select('id, anno, materie(id, nome, cfu)')
+      .select('id, anno, materie(id, nome, cfu, eliminato_il)')
       .eq('corso_id', corsoId)
       .order('anno')
+    return { data: data?.filter((r) => !r.materie?.eliminato_il) ?? null, error }
   }, corsoId)
 
   const { segnala, togli, testoDi } = useAvvisoVoce()

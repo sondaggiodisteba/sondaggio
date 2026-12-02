@@ -162,6 +162,7 @@ export default function Statistiche() {
                         {gruppo.corsi.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.nome}
+                            {c.eliminato_il ? ' (eliminato)' : ''}
                           </option>
                         ))}
                       </optgroup>

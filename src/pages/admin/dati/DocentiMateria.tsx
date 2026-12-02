@@ -27,13 +27,19 @@ export default function DocentiMateria({
       supabase
         .from('docenti')
         .select('id, nome, cognome, attivo')
+        .is('eliminato_il', null)
         .order('cognome')
         .order('nome'),
     'docenti-tutti',
   )
   const insegnamenti = useElenco<Insegnamento>(
-    () =>
-      supabase.from('insegnamenti').select('id, docenti(id, nome, cognome)').eq('materia_id', materiaId),
+    async () => {
+      const { data, error } = await supabase
+        .from('insegnamenti')
+        .select('id, docenti(id, nome, cognome, eliminato_il)')
+        .eq('materia_id', materiaId)
+      return { data: data?.filter((i) => !i.docenti?.eliminato_il) ?? null, error }
+    },
     `insegnamenti-${materiaId}`,
   )
   const [docenteId, setDocenteId] = useState('')

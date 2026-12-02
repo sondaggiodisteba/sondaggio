@@ -165,6 +165,7 @@ export type Database = {
       }
       corsi_di_laurea: {
         Row: {
+          eliminato_il: string | null
           anni_attivi: number[] | null
           attivo: boolean
           created_at: string
@@ -175,6 +176,7 @@ export type Database = {
           tipo: string
         }
         Insert: {
+          eliminato_il?: string | null
           anni_attivi?: number[] | null
           attivo?: boolean
           created_at?: string
@@ -185,6 +187,7 @@ export type Database = {
           tipo: string
         }
         Update: {
+          eliminato_il?: string | null
           anni_attivi?: number[] | null
           attivo?: boolean
           created_at?: string
@@ -227,6 +230,7 @@ export type Database = {
       }
       docenti: {
         Row: {
+          eliminato_il: string | null
           attivo: boolean
           cognome: string
           created_at: string
@@ -235,6 +239,7 @@ export type Database = {
           nome: string
         }
         Insert: {
+          eliminato_il?: string | null
           attivo?: boolean
           cognome: string
           created_at?: string
@@ -243,6 +248,7 @@ export type Database = {
           nome: string
         }
         Update: {
+          eliminato_il?: string | null
           attivo?: boolean
           cognome?: string
           created_at?: string
@@ -262,6 +268,7 @@ export type Database = {
       }
       domande: {
         Row: {
+          eliminato_il: string | null
           ambito_docente: string | null
           attiva: boolean
           categoria: string
@@ -272,6 +279,7 @@ export type Database = {
           id: string
           mostra_se_domanda_id: string | null
           mostra_se_opzioni: string[]
+          mostra_se_valori: number[]
           obbligatoria: boolean
           ordine: number
           scala_max: number | null
@@ -280,6 +288,7 @@ export type Database = {
           tipo_risposta: string
         }
         Insert: {
+          eliminato_il?: string | null
           ambito_docente?: string | null
           attiva?: boolean
           categoria: string
@@ -290,6 +299,7 @@ export type Database = {
           id?: string
           mostra_se_domanda_id?: string | null
           mostra_se_opzioni?: string[]
+          mostra_se_valori?: number[]
           obbligatoria?: boolean
           ordine?: number
           scala_max?: number | null
@@ -298,6 +308,7 @@ export type Database = {
           tipo_risposta: string
         }
         Update: {
+          eliminato_il?: string | null
           ambito_docente?: string | null
           attiva?: boolean
           categoria?: string
@@ -308,6 +319,7 @@ export type Database = {
           id?: string
           mostra_se_domanda_id?: string | null
           mostra_se_opzioni?: string[]
+          mostra_se_valori?: number[]
           obbligatoria?: boolean
           ordine?: number
           scala_max?: number | null
@@ -403,6 +415,7 @@ export type Database = {
       }
       materie: {
         Row: {
+          eliminato_il: string | null
           attiva: boolean
           cfu: number | null
           created_at: string
@@ -410,6 +423,7 @@ export type Database = {
           nome: string
         }
         Insert: {
+          eliminato_il?: string | null
           attiva?: boolean
           cfu?: number | null
           created_at?: string
@@ -417,6 +431,7 @@ export type Database = {
           nome: string
         }
         Update: {
+          eliminato_il?: string | null
           attiva?: boolean
           cfu?: number | null
           created_at?: string
