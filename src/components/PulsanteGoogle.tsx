@@ -1,50 +1,55 @@
-import { useEffect, useRef, useState } from 'react'
-import { caricaGoogle, GOOGLE_CLIENT_ID } from '../lib/google'
+import { useState } from 'react'
+import { GOOGLE_CLIENT_ID, vaiSuGoogle } from '../lib/google'
 import { useStudente } from '../lib/studente'
 import { Avviso } from './ui'
 
+// Il logo di Google, come richiesto per i pulsanti di accesso
+function LogoGoogle() {
+  return (
+    <svg viewBox="0 0 48 48" className="size-5 flex-none" aria-hidden="true">
+      <path
+        fill="#EA4335"
+        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+      />
+      <path
+        fill="#4285F4"
+        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+      />
+      <path
+        fill="#34A853"
+        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+      />
+    </svg>
+  )
+}
+
 // Il pulsante «Accedi con Google». Se l'account non è dell'università mostra il perché.
 export default function PulsanteGoogle() {
-  const { imposta } = useStudente()
-  const contenitore = useRef<HTMLDivElement>(null)
-  const [problema, setProblema] = useState<string | null>(null)
-
-  useEffect(() => {
-    const clientId = GOOGLE_CLIENT_ID
-    if (!clientId) return
-    let annullato = false
-    caricaGoogle()
-      .then((google) => {
-        if (annullato || !contenitore.current) return
-        google.accounts.id.initialize({
-          client_id: clientId,
-          callback: (risposta) => setProblema(imposta(risposta.credential)),
-        })
-        google.accounts.id.renderButton(contenitore.current, {
-          type: 'standard',
-          theme: 'outline',
-          size: 'large',
-          text: 'signin_with',
-          locale: 'it',
-          width: 280,
-        })
-      })
-      .catch(() => {
-        if (!annullato) setProblema('Non riesco a collegarmi a Google. Controlla la connessione e riprova.')
-      })
-    return () => {
-      annullato = true
-    }
-  }, [imposta])
+  const { problema } = useStudente()
+  const [partenza, setPartenza] = useState<string | null>(null)
 
   if (!GOOGLE_CLIENT_ID) {
     return <Avviso>L'accesso con Google non è ancora configurato.</Avviso>
   }
 
+  const clientId = GOOGLE_CLIENT_ID
+  const messaggio = partenza ?? problema
+
   return (
     <div className="space-y-3">
-      <div ref={contenitore} className="min-h-11" />
-      {problema && <Avviso>{problema}</Avviso>}
+      <button
+        type="button"
+        onClick={() => setPartenza(vaiSuGoogle(clientId))}
+        className="flex min-h-12 w-full max-w-[280px] items-center justify-center gap-3 rounded-lg border border-slate-300 bg-white px-4 text-[15px] font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-inchiostro"
+      >
+        <LogoGoogle />
+        Accedi con Google
+      </button>
+      {messaggio && <Avviso>{messaggio}</Avviso>}
     </div>
   )
 }

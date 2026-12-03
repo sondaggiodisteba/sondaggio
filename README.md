@@ -38,7 +38,8 @@ Tutti nuovi: nessuna chiave o password del sondaggio originale va riusata.
 ### Google (accesso degli studenti)
 
 In Google Cloud, *Google Auth Platform → Clients*, crea un client OAuth di tipo **Web application** e in
-*Authorized JavaScript origins* metti `http://localhost:5173` e `https://NOMEUTENTE.github.io`.
+*Authorized redirect URIs* metti gli indirizzi completi del sito, con la barra finale:
+`https://NOMEUTENTE.github.io/NOME-REPO/` e, per le prove in locale, `http://localhost:5173/`.
 Pubblica l'app (non lasciarla in prova), altrimenti entrano solo gli utenti di prova. Serve solo l'ID
 client; il client secret non va scritto da nessuna parte.
 
